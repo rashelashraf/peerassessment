@@ -1,0 +1,33 @@
+rules_version = '2';
+
+// =============================================================
+// Firestore rules for the Peer Review workshop app
+// =============================================================
+// Default permissive rules: workshops, students, and assignments
+// are world-readable and writable from the client. The admin
+// password is enforced in the browser app.
+//
+// This is acceptable for low-stakes classroom peer review. For
+// graded coursework, migrate to Firebase Auth and tighten as
+// described in the README.
+// =============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    match /workshops/{workshopId} {
+      allow read: if true;
+      allow write: if true;
+
+      match /students/{studentId} {
+        allow read: if true;
+        allow write: if true;
+      }
+
+      match /assignments/{assignmentId} {
+        allow read: if true;
+        allow write: if true;
+      }
+    }
+  }
+}
