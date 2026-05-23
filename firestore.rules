@@ -3,13 +3,17 @@ rules_version = '2';
 // =============================================================
 // Firestore rules for the Peer Review workshop app
 // =============================================================
-// Default permissive rules: workshops, students, and assignments
-// are world-readable and writable from the client. The admin
-// password is enforced in the browser app.
+// Admins authenticate via Firebase Authentication (Email/Password).
+// Anyone with a Firebase Auth user in this project is treated as
+// an admin — so only create accounts for people you trust.
 //
-// This is acceptable for low-stakes classroom peer review. For
-// graded coursework, migrate to Firebase Auth and tighten as
-// described in the README.
+// Students do NOT use Firebase Auth; they sign in with a per-workshop
+// access code (or student ID) inside the app. To let them submit
+// evaluations without requiring an account, the `assignments`
+// subcollection allows unauthenticated writes.
+//
+// Reads are public so students can load workshops and assignments
+// without signing in to Firebase.
 // =============================================================
 
 service cloud.firestore {
@@ -17,15 +21,24 @@ service cloud.firestore {
 
     match /workshops/{workshopId} {
       allow read: if true;
-      allow write: if true;
+      // Only authenticated admins can create / edit / delete workshops
+      // (rubric, settings, teacher marks, login mode, etc.).
+      allow write: if request.auth != null;
 
       match /students/{studentId} {
         allow read: if true;
-        allow write: if true;
+        // Only admins manage the student roster.
+        allow write: if request.auth != null;
       }
 
       match /assignments/{assignmentId} {
         allow read: if true;
+        // Students need to write here to submit their evaluations,
+        // and they don't have a Firebase Auth account — so writes
+        // are open. Admins also write here when generating assignments.
+        //
+        // For graded coursework, see the README "Hardening" section to
+        // migrate students to anonymous Firebase Auth and lock this down.
         allow write: if true;
       }
     }

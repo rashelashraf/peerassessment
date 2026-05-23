@@ -51,13 +51,21 @@ const firebaseConfig = {
   messagingSenderId: "...",
   appId: "..."
 };
-
-const ADMIN_PASSWORD = "your-strong-admin-password";
 ```
 
-> **Important:** change `ADMIN_PASSWORD` before deploying. Anyone with this password can edit workshops.
+There is no shared admin password to set in this file anymore — admins sign in with their own email + password via Firebase Authentication (next step).
 
-### 4. Set Firestore security rules
+### 4. Enable Firebase Authentication & create admin user(s)
+
+1. In the Firebase console, go to **Build → Authentication → Get started**.
+2. Under the **Sign-in method** tab, click **Email/Password** and enable it. Leave "Email link (passwordless sign-in)" off.
+3. Switch to the **Users** tab and click **Add user**.
+4. Enter the email and a strong password for your first admin account, then click **Add user**.
+5. Repeat for any co-instructors or tutors who need admin access.
+
+> **Anyone you add as a user here can sign in to the admin dashboard.** Only create accounts for people you trust. To remove an admin later, delete their user record in the Firebase Authentication → Users tab.
+
+### 5. Set Firestore security rules
 
 In Firebase, go to **Firestore Database → Rules** and paste the contents of [`firestore.rules`](./firestore.rules) (also shown below).
 
@@ -65,20 +73,19 @@ In Firebase, go to **Firestore Database → Rules** and paste the contents of [`
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Workshops are world-readable so students can load their workshop without auth.
-    // Writes are open from the client (admin password is enforced in the app).
-    // For a more secure setup, migrate to Firebase Auth and lock writes to authenticated admins.
     match /workshops/{workshopId} {
       allow read: if true;
-      allow write: if true;
+      // Only signed-in Firebase Auth users (admins) can edit workshop config.
+      allow write: if request.auth != null;
 
       match /students/{studentId} {
         allow read: if true;
-        allow write: if true;
+        allow write: if request.auth != null;
       }
 
       match /assignments/{assignmentId} {
         allow read: if true;
+        // Open so students (who don't have Firebase Auth accounts) can submit.
         allow write: if true;
       }
     }
@@ -86,9 +93,9 @@ service cloud.firestore {
 }
 ```
 
-> **Security note:** because this app uses a static client without server-side auth, the security model is **password-protected admin in the browser**, similar to many small classroom tools. This is fine for low-stakes peer review inside a closed class. If you want stronger guarantees (e.g. graded coursework), see *Hardening* below.
+> **Security note:** because students don't authenticate with Firebase, the `assignments` subcollection allows unauthenticated writes — this is what lets a student submit an evaluation using just their access code or student ID. This is fine for low-stakes classroom peer review. If you want stronger guarantees for graded coursework, see *Hardening* below.
 
-### 5. Deploy on GitHub Pages
+### 6. Deploy on GitHub Pages
 
 ```bash
 git init
@@ -111,7 +118,7 @@ Then on GitHub:
 
 ### As a teacher / administrator
 
-1. Open the site → **Teacher / Administrator** → enter `ADMIN_PASSWORD`.
+1. Open the site → **Teacher / Administrator** → enter the email and password of an admin account you created in the Firebase console.
 2. Click **+ New Workshop**, fill in title, total marks, and the share between peer marks and evaluation marks.
 3. **Rubric tab** — edit the default 3-criterion rubric or add your own. Each criterion has a name, description, and any number of levels (each with a label, points, and description).
 4. **Students tab** — add students individually or use **Bulk add** (one per line). Accepted formats: `Name`, `Name, Presentation title`, `Student ID, Name`, or `Student ID, Name, Presentation title`. Export the codes via **Export codes/IDs** to share with your class.
@@ -223,26 +230,14 @@ peer-review/
 
 ---
 
-## Hardening (optional but recommended for graded use)
+## Hardening (optional, for graded use)
 
-The default setup uses a client-side admin password and open Firestore writes — fine for low-stakes peer review, weak for graded coursework. To harden:
+The default setup uses Firebase Auth for admins, but leaves student submissions open (the `assignments` collection allows unauthenticated writes) so students can submit with just an access code or student ID. For graded coursework where you want stronger guarantees, you can convert students to authenticated users too:
 
-1. **Enable Firebase Authentication** — Email/Password or Google sign-in.
-2. **Make the admin a Firebase user** — note their UID.
-3. **Replace the rules** with something like:
-
-   ```js
-   match /workshops/{workshopId} {
-     allow read: if true;
-     allow write: if request.auth != null && request.auth.uid == "YOUR_ADMIN_UID";
-     match /{sub}/{docId} {
-       allow read: if true;
-       allow write: if request.auth != null;
-     }
-   }
-   ```
-
-4. Convert students to authenticated users (e.g. one-time email link) and key submissions by `request.auth.uid`. This prevents code-sharing.
+1. In Firebase Authentication, enable **Anonymous** sign-in (or **Email link** if you want students tied to their real email).
+2. In `student.js`, call `signInAnonymously(auth)` (or send a sign-in link) after the access-code check passes.
+3. Tighten the `assignments` rule so writes require `request.auth != null` — and ideally that the assignment's `evaluatorId` matches the student record claimed by the signed-in session.
+4. Optionally restrict admin access further by checking `request.auth.uid` against a hard-coded admin UID, instead of allowing any signed-in Firebase user.
 
 This is a more involved change — happy to help if you'd like to extend the project.
 
@@ -251,8 +246,10 @@ This is a more involved change — happy to help if you'd like to extend the pro
 ## Troubleshooting
 
 - **"Missing firebase-config.js"** alert — you forgot to fill in `js/firebase-config.js`.
-- **"Permission denied"** in console — your Firestore rules are too strict; paste the rules from `firestore.rules`.
-- **Students can't sign in** — verify the workshop ID in the URL (`?w=...`) and that the access code matches exactly (codes are case-insensitive in the app).
+- **Admin sign-in fails with "auth/configuration-not-found"** — you haven't enabled Email/Password sign-in in **Authentication → Sign-in method** in the Firebase console.
+- **Admin sign-in fails with "Incorrect email or password"** — make sure you created the user under **Authentication → Users** in the Firebase console (not just typed a new email into the login form). The app does not register new admins from the login page; this is intentional, so randoms can't sign themselves up.
+- **"Permission denied"** in console after a workshop edit — your Firestore rules are too strict, or you're not signed in as an admin. Make sure the rules match the snippet in `firestore.rules` and that you're logged in.
+- **Students can't sign in** — verify the workshop ID in the URL (`?w=...`) and that the access code (or student ID, depending on the workshop's login mode) matches exactly. Codes are case-insensitive; student IDs are also case-insensitive and trimmed.
 - **GitHub Pages 404** — make sure you pushed to the `main` branch and selected `/ (root)`.
 
 ---

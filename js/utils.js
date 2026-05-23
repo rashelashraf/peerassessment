@@ -8,6 +8,9 @@ import {
   updateDoc, deleteDoc, query, where, orderBy, onSnapshot, serverTimestamp,
   writeBatch
 } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+import {
+  getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged
+} from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 
 const cfg = window.__APP_CONFIG__;
 if (!cfg) {
@@ -17,17 +20,50 @@ if (!cfg) {
 
 const app = initializeApp(cfg.firebaseConfig);
 const db = getFirestore(app);
+const auth = getAuth(app);
 
-// Re-export firestore helpers for use in other modules
+// Re-export firestore + auth helpers for use in other modules
 export {
-  app, db,
+  app, db, auth,
   collection, doc, getDoc, getDocs, setDoc, addDoc, updateDoc, deleteDoc,
-  query, where, orderBy, onSnapshot, serverTimestamp, writeBatch
+  query, where, orderBy, onSnapshot, serverTimestamp, writeBatch,
+  signInWithEmailAndPassword, signOut, onAuthStateChanged
 };
 
 // ============================================================
-// Storage helpers (sessionStorage-based "login")
+// Session helpers
+// ----------------------------------------------------------------
+// Students authenticate against per-workshop access codes / IDs;
+// we just stash a flag in sessionStorage after they enter the
+// correct credential — no Firebase Auth involved for them.
+//
+// Admins authenticate via Firebase Authentication (email/password).
+// `getRole()` reads from sessionStorage for students, and from the
+// `auth.currentUser` object for admins. Callers should await
+// `waitForAuthReady()` before checking the admin role on first load,
+// because Firebase restores the session asynchronously.
 // ============================================================
+let _authReady = false;
+let _authReadyResolvers = [];
+onAuthStateChanged(auth, (user) => {
+  _authReady = true;
+  if (user) {
+    sessionStorage.setItem("pe_role", "admin");
+    sessionStorage.setItem("pe_admin_email", user.email || "");
+  } else if (sessionStorage.getItem("pe_role") === "admin") {
+    // Firebase says we're logged out — clear our local flag too.
+    sessionStorage.removeItem("pe_role");
+    sessionStorage.removeItem("pe_admin_email");
+  }
+  _authReadyResolvers.forEach(fn => fn(user));
+  _authReadyResolvers = [];
+});
+
+export function waitForAuthReady() {
+  if (_authReady) return Promise.resolve(auth.currentUser);
+  return new Promise(resolve => _authReadyResolvers.push(resolve));
+}
+
 export const session = {
   setStudent(workshopId, studentId, name) {
     sessionStorage.setItem("pe_role", "student");
@@ -35,6 +71,9 @@ export const session = {
     sessionStorage.setItem("pe_student", studentId);
     sessionStorage.setItem("pe_name", name);
   },
+  // Kept for backward compatibility — admin role is now derived from
+  // Firebase Auth, but we still mirror it into sessionStorage so the
+  // rest of the app can use the same `getRole()` API as before.
   setAdmin() {
     sessionStorage.setItem("pe_role", "admin");
   },
@@ -42,7 +81,15 @@ export const session = {
   getWorkshop() { return sessionStorage.getItem("pe_workshop"); },
   getStudent() { return sessionStorage.getItem("pe_student"); },
   getName() { return sessionStorage.getItem("pe_name"); },
-  clear() { sessionStorage.clear(); window.location.href = "index.html"; }
+  getAdminEmail() { return sessionStorage.getItem("pe_admin_email"); },
+  async clear() {
+    // If an admin is signed in, sign them out of Firebase too.
+    if (auth.currentUser) {
+      try { await signOut(auth); } catch (e) { /* ignore */ }
+    }
+    sessionStorage.clear();
+    window.location.href = "index.html";
+  }
 };
 
 // ============================================================
@@ -340,8 +387,9 @@ export function generateCode(length = 6) {
 export function renderHeader(title, subtitle, role) {
   const header = document.querySelector(".site-header .container");
   if (!header) return;
+  const adminLabel = session.getAdminEmail() || "Admin";
   const right = role === "admin"
-    ? `<span class="user-tag">Admin</span><button class="btn-logout" onclick="window.__logout()">Sign out</button>`
+    ? `<span class="user-tag">${escapeHtml(adminLabel)}</span><button class="btn-logout" onclick="window.__logout()">Sign out</button>`
     : role === "student"
       ? `<span class="user-tag">${escapeHtml(session.getName())}</span><button class="btn-logout" onclick="window.__logout()">Sign out</button>`
       : "";
@@ -354,5 +402,5 @@ export function renderHeader(title, subtitle, role) {
     </a>
     <div class="header-meta">${right}</div>
   `;
-  window.__logout = () => session.clear();
+  window.__logout = () => { session.clear(); };
 }

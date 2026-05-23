@@ -2,18 +2,22 @@
 // Admin module: workshops, rubrics, students, assignments, results
 // ============================================================
 import {
-  db, collection, doc, getDoc, getDocs, setDoc, addDoc, updateDoc, deleteDoc,
+  db, auth, collection, doc, getDoc, getDocs, setDoc, addDoc, updateDoc, deleteDoc,
   query, orderBy, serverTimestamp, writeBatch,
+  signInWithEmailAndPassword, waitForAuthReady,
   session, $, $$, escapeHtml, flash, generateAssignments,
   computeMarks, downloadCSV, generateCode, renderHeader, round2
 } from "./utils.js";
 
-const ADMIN_PASSWORD = window.__APP_CONFIG__.ADMIN_PASSWORD;
 const root = $("#root");
 
 // ---------- Boot ----------
 (async function boot() {
-  if (session.getRole() !== "admin") {
+  // Wait for Firebase to restore any prior auth session before deciding
+  // what to render — otherwise a page refresh would briefly bounce the
+  // admin back to the login screen even when they're still authenticated.
+  const user = await waitForAuthReady();
+  if (!user) {
     renderLogin();
   } else {
     renderHeader("Administration", "", "admin");
@@ -39,26 +43,56 @@ function renderLogin() {
         <span class="eyebrow">Restricted</span>
         <h2 style="margin-top: 0.5rem; margin-bottom: 1.5rem;">Sign in as administrator</h2>
         <div class="field">
-          <label for="pw">Admin password</label>
-          <input type="password" id="pw" placeholder="Enter password" autofocus />
-          <div class="hint">Set in <code>js/firebase-config.js</code>.</div>
+          <label for="admin-email">Email</label>
+          <input type="email" id="admin-email" placeholder="you@example.com" autocomplete="username" autofocus />
         </div>
-        <button class="btn btn-primary btn-block" id="login-btn">Continue</button>
+        <div class="field">
+          <label for="admin-pw">Password</label>
+          <input type="password" id="admin-pw" placeholder="Enter password" autocomplete="current-password" />
+          <div class="hint">Admins are created in the Firebase console (Authentication → Users).</div>
+        </div>
+        <button class="btn btn-primary btn-block" id="login-btn">Sign in</button>
         <div id="login-err" style="margin-top: 1rem;"></div>
       </div>
     </div>
   `;
   $("#login-btn").addEventListener("click", attemptLogin);
-  $("#pw").addEventListener("keydown", e => { if (e.key === "Enter") attemptLogin(); });
+  $("#admin-pw").addEventListener("keydown", e => { if (e.key === "Enter") attemptLogin(); });
+  $("#admin-email").addEventListener("keydown", e => { if (e.key === "Enter") $("#admin-pw").focus(); });
 }
 
-function attemptLogin() {
-  const pw = $("#pw").value;
-  if (pw === ADMIN_PASSWORD) {
-    session.setAdmin();
+async function attemptLogin() {
+  const email = $("#admin-email").value.trim();
+  const pw = $("#admin-pw").value;
+  const errBox = $("#login-err");
+  if (!email || !pw) {
+    errBox.innerHTML = `<div class="alert alert-error">Please enter both email and password.</div>`;
+    return;
+  }
+  errBox.innerHTML = `<div class="text-mute"><span class="spinner"></span>&nbsp;&nbsp;Signing in…</div>`;
+  try {
+    await signInWithEmailAndPassword(auth, email, pw);
+    // onAuthStateChanged in utils.js will mirror the role into sessionStorage;
+    // reload to re-run boot() and render the dashboard.
     location.reload();
-  } else {
-    $("#login-err").innerHTML = `<div class="alert alert-error">Incorrect password.</div>`;
+  } catch (err) {
+    // Firebase auth errors carry a `code` field — map common ones to friendlier text.
+    const msg = friendlyAuthError(err);
+    errBox.innerHTML = `<div class="alert alert-error">${escapeHtml(msg)}</div>`;
+  }
+}
+
+function friendlyAuthError(err) {
+  const code = err?.code || "";
+  switch (code) {
+    case "auth/invalid-email":       return "That doesn't look like a valid email address.";
+    case "auth/user-disabled":       return "This admin account has been disabled.";
+    case "auth/user-not-found":      return "No admin account exists for that email.";
+    case "auth/wrong-password":      return "Incorrect password.";
+    case "auth/invalid-credential":  return "Incorrect email or password.";
+    case "auth/too-many-requests":   return "Too many failed attempts — please try again later.";
+    case "auth/network-request-failed": return "Network error — check your connection and try again.";
+    default: return err?.message || "Sign-in failed. Please try again.";
   }
 }
 
@@ -546,7 +580,7 @@ async function renderStudentsTab(ws) {
           <thead>
             <tr>
               <th>Name</th>
-              <th>Presentation title</th>
+              <th>Presentation title <span class="text-mute text-small" style="font-weight: normal;">(optional)</span></th>
               <th>Student ID</th>
               <th>Access code</th>
               <th></th>
@@ -660,7 +694,9 @@ function promptBulkStudents(ws) {
     <div class="card-elevated" style="max-width: 600px; width: 100%;">
       <h3 style="margin-bottom: 1rem;">Bulk add students</h3>
       <p class="text-mute text-small mb-2">
-        Paste one student per line. Comma-separated. Accepted formats:
+        Paste one student per line. Comma-separated. The presentation title is
+        always optional — leave it off if you don't have titles yet for this unit.
+        Accepted formats:
       </p>
       <ul class="text-small text-mute" style="margin: 0 0 0.75rem 1.25rem;">
         <li><code>Name</code></li>
