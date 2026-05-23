@@ -15,13 +15,13 @@
 // ============================================================
 
 const firebaseConfig = {
-  apiKey: "AIzaSyBcUed10qppJN9WIp8ytOU1xpdOgWkV7-M",
-  authDomain: "peer-eval-fec2f.firebaseapp.com",
-  projectId: "peer-eval-fec2f",
-  storageBucket: "peer-eval-fec2f.firebasestorage.app",
-  messagingSenderId: "64168002069",
-  appId: "1:64168002069:web:4af79b5be6602b913d441c",
-  measurementId: "G-4KY7880ZXP"
+  apiKey: "AIzaSyDBjduHnfUkVPN8kcMjVd5oT6xdbOKStPY",
+  authDomain: "peer-assessment-20834.firebaseapp.com",
+  projectId: "peer-assessment-20834",
+  storageBucket: "peer-assessment-20834.firebasestorage.app",
+  messagingSenderId: "955716869743",
+  appId: "1:955716869743:web:9af8e801b1781a54d2f79a",
+  measurementId: "G-JX3B6FZ0QB"
 };
 
 // ============================================================
